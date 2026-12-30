@@ -1,0 +1,75 @@
+name: Satu Langkah
+on:
+  workflow_dispatch:
+    inputs:
+      lebar:
+        description: Lebar video (720 = 720x1280)
+        type: choice
+        options: ['360', '720', '1080']
+        default: '720'
+      batas_detik:
+        description: 60 = tes 1 menit, 0 = video penuh
+        default: '60'
+      narator:
+        description: 1 = suara narator, 0 = hanya teks dan musik
+        default: '1'
+jobs:
+  suara:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install supertonic
+      - run: cd .github/workflows && python satu_suara.py
+        env:
+          BATAS_DETIK: ${{ inputs.batas_detik }}
+          NARATOR: ${{ inputs.narator }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: suara
+          include-hidden-files: true
+          path: |
+            .github/workflows/build/timeline.json
+            .github/workflows/build/audio.m4a
+  render:
+    needs: suara
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        bagian: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - run: pip install pillow
+      - uses: actions/download-artifact@v8
+        with: { name: suara, path: .github/workflows/build }
+      - run: cd .github/workflows && g++ -O3 -ffast-math -march=native -fopenmp satu_k.cpp -o satu_render
+      - run: cd .github/workflows && python satu_video.py ${{ matrix.bagian }} 40 ${{ inputs.lebar }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bagian-${{ matrix.bagian }}
+          include-hidden-files: true
+          path: .github/workflows/bagian_*.mp4
+          retention-days: 3
+  gabung:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - uses: actions/download-artifact@v8
+        with: { name: suara, path: build }
+      - uses: actions/download-artifact@v8
+        with: { pattern: bagian-*, path: bagian, merge-multiple: true }
+      - run: |
+          for f in $(ls bagian/*.mp4 | sort); do echo "file '$f'"; done > list.txt
+          ffmpeg -f concat -safe 0 -i list.txt -i build/audio.m4a -map 0:v -map 1:a -c copy -shortest -movflags +faststart satu_langkah_eps1.mp4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: video-final
+          path: satu_langkah_eps1.mp4
